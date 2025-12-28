@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>SIP / RD Passbook (8% p.a.)</title>
+
+<!-- Excel Library -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    background: #f2f4f7;
+    padding: 20px;
+}
+.container {
+    max-width: 1400px;
+    margin: auto;
+    background: white;
+    padding: 20px;
+    border-radius: 8px;
+}
+h2 { text-align: center; }
+
+.inputs {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 8px;
+}
+input, select {
+    padding: 6px;
+}
+button {
+    padding: 8px;
+    background: #0d6efd;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+button.success { background: #198754; }
+button.excel { background: #0f9d58; }
+button.danger { background: #dc3545; }
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 15px;
+}
+th, td {
+    border: 1px solid #ccc;
+    padding: 6px;
+    text-align: center;
+}
+th { background: #e9ecef; }
+.credit { color: green; font-weight: bold; }
+.debit { color: red; font-weight: bold; }
+
+@media print {
+    .inputs, button { display: none; }
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<h2>SIP / RD Passbook (8% p.a. – Auto 31 March Interest)</h2>
+
+<div class="inputs">
+    <input type="date" id="date">
+    <input type="number" id="amount" placeholder="Amount ₹">
+    <select id="type">
+        <option value="deposit">Deposit</option>
+        <option value="withdrawal">Withdrawal</option>
+    </select>
+    <input type="text" id="desc" placeholder="Description">
+    <button onclick="addEntry()">Add</button>
+    <button class="success" onclick="generatePassbook()">Generate</button>
+    <button class="excel" onclick="exportExcel()">Excel</button>
+</div>
+
+<table id="passbook" style="display:none;">
+<thead>
+<tr>
+    <th>Date</th>
+    <th>Particulars</th>
+    <th>Deposit</th>
+    <th>Withdrawal</th>
+    <th>Interest</th>
+    <th>Balance</th>
+    <th>Action</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+
+</div>
+
+<script>
+const RATE = 0.08;
+let entries = [];
+let excelData = [];
+
+function addEntry() {
+    const date = document.getElementById("date").value;
+    const amount = Number(document.getElementById("amount").value);
+    const type = document.getElementById("type").value;
+    const desc = document.getElementById("desc").value || type;
+
+    if (!date || !amount) return alert("Date & amount required");
+
+    entries.push({ id: Date.now(), date: new Date(date), amount, type, desc });
+    document.getElementById("amount").value = "";
+    document.getElementById("desc").value = "";
+}
+
+function deleteEntry(id) {
+    entries = entries.filter(e => e.id !== id);
+    generatePassbook();
+}
+
+function generatePassbook() {
+    entries.sort((a, b) => a.date - b.date);
+    let tbody = document.querySelector("#passbook tbody");
+    tbody.innerHTML = "";
+    excelData = [];
+    document.getElementById("passbook").style.display = "table";
+
+    let balance = 0;
+    let deposits = [];
+    let fyDone = new Set();
+
+    let all = [...entries];
+    for (let y = entries[0].date.getFullYear(); y <= new Date().getFullYear() + 1; y++) {
+        all.push({ type: "interest", date: new Date(y, 2, 31) });
+    }
+
+    all.sort((a, b) => a.date - b.date);
+
+    all.forEach(e => {
+
+        if (e.type === "deposit") {
+            balance += e.amount;
+            deposits.push(e);
+        }
+        if (e.type === "withdrawal") {
+            balance -= e.amount;
+        }
+
+        if (e.type === "deposit" || e.type === "withdrawal") {
+            addRow(e.date, e.desc, e.type === "deposit" ? e.amount : "", e.type === "withdrawal" ? e.amount : "", "", balance, e.id);
+        }
+
+        if (e.type === "interest" && !fyDone.has(e.date.getFullYear())) {
+            let fyStart = new Date(e.date.getFullYear() - 1, 3, 1);
+            let interest = 0;
+
+            deposits.forEach(d => {
+                if (d.date <= e.date) {
+                    let days = (e.date - (d.date > fyStart ? d.date : fyStart)) / 86400000;
+                    if (days > 0) interest += d.amount * RATE * days / 365;
+                }
+            });
+
+            interest = Math.round(interest * 100) / 100;
+            if (interest > 0) {
+                balance += interest;
+                addRow(e.date, "Interest @ 8% p.a.", "", "", interest, balance, "");
+            }
+            fyDone.add(e.date.getFullYear());
+        }
+    });
+}
+
+function addRow(date, desc, dep, wd, intt, bal, id) {
+    let tbody = document.querySelector("#passbook tbody");
+    let row = tbody.insertRow();
+    row.innerHTML = `
+        <td>${date.toISOString().split("T")[0]}</td>
+        <td>${desc}</td>
+        <td class="credit">${dep || "-"}</td>
+        <td class="debit">${wd || "-"}</td>
+        <td class="credit">${intt || "-"}</td>
+        <td>${bal.toFixed(2)}</td>
+        <td>${id ? `<button class="danger" onclick="deleteEntry(${id})">X</button>` : "-"}</td>
+    `;
+    excelData.push({
+        Date: date.toISOString().split("T")[0],
+        Particulars: desc,
+        Deposit: dep || "",
+        Withdrawal: wd || "",
+        Interest: intt || "",
+        Balance: bal.toFixed(2)
+    });
+}
+
+function exportExcel() {
+    if (excelData.length === 0) return alert("Generate passbook first");
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(excelData);
+    XLSX.utils.book_append_sheet(wb, ws, "Passbook");
+    XLSX.writeFile(wb, "SIP_Passbook.xlsx");
+}
+</script>
+
+</body>
+</html>
